@@ -74,6 +74,16 @@ jobs:
                   versionName '1.0'
               }
 
+              signingConfigs {
+                  debug {
+                      storeFile file('../yadavar.keystore')
+                      storeType 'pkcs12'
+                      storePassword 'yadavar123'
+                      keyAlias 'yadavar'
+                      keyPassword 'yadavar123'
+                  }
+              }
+
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
@@ -338,6 +348,14 @@ jobs:
                   } else {
                       if (e.gy > 0) next.year - e.gy else null
                   }
+              }
+
+              // Position of the occasion inside the Shamsi year: month * 100 + day
+              fun shamsiKey(e: Entry, today: LocalDate): Int {
+                  if (prim(e) == 1) return e.sm * 100 + e.sd
+                  val n = nextDate(e, today) ?: return 9999
+                  val j = toJalali(n.year, n.monthValue, n.dayOfMonth)
+                  return j[1] * 100 + j[2]
               }
 
               fun monthOf(e: Entry, today: LocalDate, shamsi: Boolean): Int? {
@@ -783,6 +801,9 @@ jobs:
                       if (nx == null) Int.MAX_VALUE else Cal.daysUntil(nx, today)
                   }
 
+              private fun sortedByShamsi(list: List<Entry>, today: LocalDate): List<Entry> =
+                  list.sortedWith(compareBy<Entry>({ Cal.shamsiKey(it, today) }, { it.name }))
+
               // ------------------------------------------------------------ splash
 
               private fun showSplash() {
@@ -952,7 +973,7 @@ jobs:
                   fun render(q: String) {
                       box.removeAllViews()
                       val qq = q.trim()
-                      val items = sortedByNext(
+                      val items = sortedByShamsi(
                           entries.filter { qq.isEmpty() || it.name.contains(qq, true) || it.notes.contains(qq, true) },
                           today
                       )
@@ -1366,7 +1387,7 @@ jobs:
                   }
                   try {
                       val today = LocalDate.now()
-                      val list = sortedByNext(entries, today)
+                      val list = sortedByShamsi(entries, today)
                       val doc = PdfDocument()
                       val pw = 595
                       val ph = 842
@@ -1487,8 +1508,6 @@ jobs:
           cat > 'tools/make_icons.py' <<'EOF'
           import sys, os
           from PIL import Image, ImageDraw, ImageFont, ImageFilter
-          import arabic_reshaper
-          from bidi.algorithm import get_display
 
           FONT = sys.argv[1]
           RES = sys.argv[2]
@@ -1499,8 +1518,12 @@ jobs:
           PEACH = (255, 214, 184)
           WHITE = (255, 255, 255, 255)
 
-          def shaped(t):
-              return get_display(arabic_reshaper.reshape(t))
+          # The word is stored already shaped (joined letter forms) in visual left-to-right order,
+          # and drawn with the BASIC layout engine, so the result does not depend on libraqm.
+          WORD = "\ufead\ufeed\ufe81\ufea9\ufe8e\ufbfe"
+
+          def font_at(size):
+              return ImageFont.truetype(FONT, int(size), layout_engine=ImageFont.Layout.BASIC)
 
           def art_raw():
               """Big transparent layer with white bell + peach badge + the app name."""
@@ -1528,12 +1551,12 @@ jobs:
               d.ellipse([bx - br, by - br, bx + br, by + br], fill=PEACH + (255,))
 
               # --- text ---
-              txt = shaped("یادآور")
+              txt = WORD
               size = 120 * u
-              f = ImageFont.truetype(FONT, int(size))
+              f = font_at(size)
               while f.getlength(txt) > 236 * u:
                   size *= 0.95
-                  f = ImageFont.truetype(FONT, int(size))
+                  f = font_at(size)
               tw = f.getlength(txt)
               ty = body_bottom + 56 * u
               shadow = Image.new("RGBA", (W, W), (0, 0, 0, 0))
@@ -1578,6 +1601,7 @@ jobs:
           logo.save(os.path.join(RES, "drawable-nodpi", "logo.png"))
           print("icons done")
           EOF
+          echo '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' | base64 -d > yadavar.keystore
 
       - name: Android SDK packages
         run: |
@@ -1592,7 +1616,7 @@ jobs:
             curl -fsSL --retry 3 -o "app/src/main/assets/fonts/Vazirmatn-$w.ttf" "https://raw.githubusercontent.com/rastikerdar/vazirmatn/master/fonts/ttf/Vazirmatn-$w.ttf" || curl -fsSL --retry 3 -o "app/src/main/assets/fonts/Vazirmatn-$w.ttf" "https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn/fonts/ttf/Vazirmatn-$w.ttf"
           done
           python3 -m venv /tmp/venv
-          /tmp/venv/bin/pip install --quiet pillow arabic-reshaper python-bidi
+          /tmp/venv/bin/pip install --quiet pillow
           /tmp/venv/bin/python tools/make_icons.py app/src/main/assets/fonts/Vazirmatn-Bold.ttf app/src/main/res
 
       - name: Build APK
