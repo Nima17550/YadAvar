@@ -26,7 +26,7 @@ jobs:
       - name: Write project files
         run: |
           mkdir -p yadavar && cd yadavar
-          mkdir -p 'app' 'app/src/main' 'app/src/main/java/com/nima/yadavar' 'app/src/main/res/drawable' 'app/src/main/res/mipmap-anydpi-v26' 'app/src/main/res/values' 'app/src/main/res/xml' 'tools'
+          mkdir -p 'app' 'app/src/main' 'app/src/main/java/com/nima/yadavar' 'app/src/main/res/drawable' 'app/src/main/res/layout' 'app/src/main/res/mipmap-anydpi-v26' 'app/src/main/res/values' 'app/src/main/res/xml' 'tools'
           cat > 'settings.gradle' <<'EOF'
           pluginManagement {
               repositories {
@@ -122,6 +122,17 @@ jobs:
                       </intent-filter>
                   </activity>
 
+                  <receiver
+                      android:name=".OccWidget"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_info" />
+                  </receiver>
+
                   <provider
                       android:name="androidx.core.content.FileProvider"
                       android:authorities="com.nima.yadavar.fileprovider"
@@ -180,6 +191,162 @@ jobs:
               <foreground android:drawable="@drawable/ic_foreground" />
           </adaptive-icon>
           EOF
+          cat > 'app/src/main/res/layout/widget.xml' <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/wroot"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@drawable/widget_bg"
+              android:layoutDirection="rtl"
+              android:orientation="vertical"
+              android:padding="14dp">
+
+              <TextView
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginBottom="6dp"
+                  android:gravity="start"
+                  android:text="🔔 یادآور"
+                  android:textColor="#FFFFFF"
+                  android:textSize="15sp"
+                  android:textStyle="bold" />
+
+              <TextView
+                  android:id="@+id/w1"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:ellipsize="end"
+                  android:gravity="start"
+                  android:maxLines="1"
+                  android:paddingTop="2dp"
+                  android:textColor="#FFFFFF"
+                  android:textSize="14sp" />
+
+              <TextView
+                  android:id="@+id/w2"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:ellipsize="end"
+                  android:gravity="start"
+                  android:maxLines="1"
+                  android:paddingTop="2dp"
+                  android:textColor="#FFFFFF"
+                  android:textSize="14sp" />
+
+              <TextView
+                  android:id="@+id/w3"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:ellipsize="end"
+                  android:gravity="start"
+                  android:maxLines="1"
+                  android:paddingTop="2dp"
+                  android:textColor="#FFFFFF"
+                  android:textSize="14sp" />
+
+              <TextView
+                  android:id="@+id/w4"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:ellipsize="end"
+                  android:gravity="start"
+                  android:maxLines="1"
+                  android:paddingTop="2dp"
+                  android:textColor="#FFFFFF"
+                  android:textSize="14sp" />
+          </LinearLayout>
+          EOF
+          cat > 'app/src/main/res/xml/widget_info.xml' <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget"
+              android:minWidth="250dp"
+              android:minHeight="110dp"
+              android:resizeMode="horizontal|vertical"
+              android:updatePeriodMillis="1800000"
+              android:widgetCategory="home_screen" />
+          EOF
+          cat > 'app/src/main/res/drawable/widget_bg.xml' <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <gradient
+                  android:angle="315"
+                  android:endColor="#FFB38A"
+                  android:startColor="#FF7A1A" />
+              <corners android:radius="22dp" />
+          </shape>
+          EOF
+          cat > 'app/src/main/java/com/nima/yadavar/Widget.kt' <<'EOF'
+          package com.nima.yadavar
+
+          import android.app.PendingIntent
+          import android.appwidget.AppWidgetManager
+          import android.appwidget.AppWidgetProvider
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.view.View
+          import android.widget.RemoteViews
+          import java.time.LocalDate
+
+          class OccWidget : AppWidgetProvider() {
+              override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+                  for (id in appWidgetIds) appWidgetManager.updateAppWidget(id, build(context))
+              }
+
+              companion object {
+                  fun lines(c: Context): List<String> {
+                      val today = LocalDate.now()
+                      val items = ArrayList<Pair<Int, String>>()
+                      for (e in Store.load(c)) {
+                          val n = Cal.nextDate(e, today) ?: continue
+                          val d = Cal.daysUntil(n, today)
+                          items.add(Pair(d, e.icon + " " + e.name + "  •  " + Cal.whenText(d)))
+                      }
+                      val lunar = Lunar.lists(c)
+                      val off = Store.occOff(c)
+                      for (o in Occs.all) {
+                          if (o.id in off) continue
+                          val n = Occs.next(o, today, lunar) ?: continue
+                          val d = Cal.daysUntil(n, today)
+                          items.add(Pair(d, o.icon + " " + o.title + "  •  " + Cal.whenText(d)))
+                      }
+                      items.sortBy { it.first }
+                      return items.take(4).map { it.second }
+                  }
+
+                  fun build(c: Context): RemoteViews {
+                      val v = RemoteViews(c.packageName, R.layout.widget)
+                      val rows = intArrayOf(R.id.w1, R.id.w2, R.id.w3, R.id.w4)
+                      val lines = lines(c)
+                      for (i in rows.indices) {
+                          if (i < lines.size) {
+                              v.setTextViewText(rows[i], lines[i])
+                              v.setViewVisibility(rows[i], View.VISIBLE)
+                          } else if (i == 0) {
+                              v.setTextViewText(rows[i], "هنوز مناسبتی ثبت نشده")
+                              v.setViewVisibility(rows[i], View.VISIBLE)
+                          } else {
+                              v.setViewVisibility(rows[i], View.GONE)
+                          }
+                      }
+                      val pi = PendingIntent.getActivity(
+                          c, 0, Intent(c, MainActivity::class.java),
+                          PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                      )
+                      v.setOnClickPendingIntent(R.id.wroot, pi)
+                      return v
+                  }
+
+                  fun refresh(c: Context) {
+                      val mgr = AppWidgetManager.getInstance(c)
+                      val ids = mgr.getAppWidgetIds(ComponentName(c, OccWidget::class.java))
+                      for (id in ids) mgr.updateAppWidget(id, build(c))
+                  }
+              }
+          }
+          EOF
           cat > 'app/src/main/java/com/nima/yadavar/Logic.kt' <<'EOF'
           package com.nima.yadavar
 
@@ -196,8 +363,11 @@ jobs:
               val gd: Int, val gm: Int, val gy: Int,
               val primary: Int,
               val notes: String,
-              val remind: Boolean
+              val remind: Boolean,
+              val emoji: String = "",
+              val photo: String = ""
           ) {
+              val icon: String get() = if (emoji.isNotEmpty()) emoji else Cal.icons[kind]
               val hasS: Boolean get() = sd > 0 && sm > 0
               val hasG: Boolean get() = gd > 0 && gm > 0
               val name: String
@@ -359,6 +529,27 @@ jobs:
                   return j[1] * 100 + j[2]
               }
 
+              // All dates in [start, end] on which this entry's occasion falls
+              fun occurrencesIn(e: Entry, start: LocalDate, end: LocalDate): List<LocalDate> {
+                  val out = ArrayList<LocalDate>()
+                  val p = prim(e)
+                  if (p == 1) {
+                      val a = toJalali(start.year, start.monthValue, start.dayOfMonth)[0]
+                      val b = toJalali(end.year, end.monthValue, end.dayOfMonth)[0]
+                      for (jy in a..b) {
+                          val g = toGregorian(jy, e.sm, minOf(e.sd, jLen(jy, e.sm)))
+                          val c = LocalDate.of(g[0], g[1], g[2])
+                          if (!c.isBefore(start) && !c.isAfter(end)) out.add(c)
+                      }
+                  } else if (p == 2) {
+                      for (y in start.year..end.year) {
+                          val c = LocalDate.of(y, e.gm, minOf(e.gd, gLen(y, e.gm)))
+                          if (!c.isBefore(start) && !c.isAfter(end)) out.add(c)
+                      }
+                  }
+                  return out
+              }
+
               fun monthOf(e: Entry, today: LocalDate, shamsi: Boolean): Int? {
                   val n = nextDate(e, today) ?: return null
                   return if (shamsi) toJalali(n.year, n.monthValue, n.dayOfMonth)[1] else n.monthValue
@@ -463,6 +654,24 @@ jobs:
                   return first.plusDays((shift + 7 * (n - 1)).toLong())
               }
 
+              fun occurrencesIn(o: Occ, start: LocalDate, end: LocalDate, lunar: Map<String, List<LocalDate>>): List<LocalDate> {
+                  val out = ArrayList<LocalDate>()
+                  when (o.type) {
+                      1 -> {
+                          val a = Cal.toJalali(start.year, start.monthValue, start.dayOfMonth)[0]
+                          val b = Cal.toJalali(end.year, end.monthValue, end.dayOfMonth)[0]
+                          for (jy in a..b) {
+                              val g = Cal.toGregorian(jy, o.b, minOf(o.a, Cal.jLen(jy, o.b)))
+                              out.add(LocalDate.of(g[0], g[1], g[2]))
+                          }
+                      }
+                      2 -> for (y in start.year..end.year) out.add(LocalDate.of(y, o.b, minOf(o.a, Cal.gLen(y, o.b))))
+                      3 -> for (y in start.year..end.year) out.add(nth(y, o.a, o.b, o.c))
+                      else -> out.addAll(lunar[o.id] ?: emptyList())
+                  }
+                  return out.filter { !it.isBefore(start) && !it.isAfter(end) }
+              }
+
               fun next(o: Occ, today: LocalDate, lunar: Map<String, List<LocalDate>>): LocalDate? {
                   return when (o.type) {
                       1 -> Cal.nextDate(Entry(0, 3, "", "", o.a, o.b, 0, 0, 0, 0, 1, "", true), today)
@@ -484,6 +693,8 @@ jobs:
           package com.nima.yadavar
 
           import android.app.Notification
+          import android.util.Base64
+          import java.io.File
           import android.app.NotificationChannel
           import android.app.NotificationManager
           import android.app.PendingIntent
@@ -513,6 +724,7 @@ jobs:
                   .put("sd", e.sd).put("sm", e.sm).put("sy", e.sy)
                   .put("gd", e.gd).put("gm", e.gm).put("gy", e.gy)
                   .put("primary", e.primary).put("notes", e.notes).put("remind", e.remind)
+                  .put("emoji", e.emoji).put("photo", e.photo)
 
               fun fromJson(o: JSONObject): Entry {
                   var sd = o.optInt("sd")
@@ -529,7 +741,9 @@ jobs:
                       gd, gm, o.optInt("gy"),
                       o.optInt("primary", 1),
                       o.optString("notes"),
-                      o.optBoolean("remind", true)
+                      o.optBoolean("remind", true),
+                      o.optString("emoji"),
+                      o.optString("photo")
                   )
               }
 
@@ -551,18 +765,58 @@ jobs:
                   val a = JSONArray()
                   for (e in list) a.put(toJson(e))
                   sp(c).edit().putString("entries", a.toString()).apply()
+                  try {
+                      OccWidget.refresh(c)
+                  } catch (ex: Exception) {
+                  }
               }
 
-              fun backupText(list: List<Entry>): String {
+              fun photoFile(c: Context, name: String): File = File(File(c.filesDir, "photos"), name)
+
+              fun theme(c: Context): Int = sp(c).getInt("theme", 0)
+              fun dark(c: Context): Boolean = sp(c).getBoolean("dark", false)
+              fun setTheme(c: Context, i: Int) {
+                  sp(c).edit().putInt("theme", i).apply()
+              }
+
+              fun setDark(c: Context, d: Boolean) {
+                  sp(c).edit().putBoolean("dark", d).apply()
+              }
+
+              fun backupText(c: Context, list: List<Entry>): String {
                   val a = JSONArray()
-                  for (e in list) a.put(toJson(e))
-                  return JSONObject().put("app", "yadavar").put("version", 1).put("entries", a).toString(2)
+                  for (e in list) {
+                      val o = toJson(e)
+                      if (e.photo.isNotEmpty()) {
+                          try {
+                              o.put("photo64", Base64.encodeToString(photoFile(c, e.photo).readBytes(), Base64.NO_WRAP))
+                          } catch (ex: Exception) {
+                          }
+                      }
+                      a.put(o)
+                  }
+                  return JSONObject().put("app", "yadavar").put("version", 2).put("entries", a).toString(2)
               }
 
-              fun parseBackup(text: String): List<Entry> {
+              fun parseBackup(c: Context, text: String): List<Entry> {
                   val t = text.trim()
-                  return if (t.startsWith("[")) parseArray(JSONArray(t))
-                  else parseArray(JSONObject(t).getJSONArray("entries"))
+                  val arr = if (t.startsWith("[")) JSONArray(t) else JSONObject(t).getJSONArray("entries")
+                  val out = ArrayList<Entry>()
+                  for (i in 0 until arr.length()) {
+                      val o = arr.getJSONObject(i)
+                      val e = fromJson(o)
+                      val b64 = o.optString("photo64")
+                      if (b64.isNotEmpty() && e.photo.isNotEmpty()) {
+                          try {
+                              val f = photoFile(c, e.photo)
+                              f.parentFile?.mkdirs()
+                              f.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                          } catch (ex: Exception) {
+                          }
+                      }
+                      out.add(e)
+                  }
+                  return out
               }
 
               fun occOff(c: Context): Set<String> {
@@ -574,6 +828,10 @@ jobs:
                   val cur = occOff(c).toMutableSet()
                   if (on) cur.remove(id) else cur.add(id)
                   sp(c).edit().putString("occ_off", cur.joinToString(",")).apply()
+                  try {
+                      OccWidget.refresh(c)
+                  } catch (ex: Exception) {
+                  }
               }
 
               fun hour(c: Context): Int = sp(c).getInt("hour", 9)
@@ -695,7 +953,7 @@ jobs:
                       if (!e.remind) continue
                       val next = Cal.nextDate(e, today) ?: continue
                       val d = Cal.daysUntil(next, today)
-                      if (d != 7 && d != 3 && d != 1 && d != 0) continue
+                      if (d != 30 && d != 7 && d != 3 && d != 1 && d != 0) continue
                       val key = e.id.toString() + "_" + next.toString() + "_" + d
                       if (done.getBoolean(key, false)) continue
                       done.edit().putBoolean(key, true).apply()
@@ -703,7 +961,7 @@ jobs:
                       val date = Cal.longDate(next, Cal.prim(e) == 1)
                       val body = if (d == 0) "$kind امروز است 🎉 ($date)"
                       else kind + " " + Cal.whenText(d) + " است (" + date + ")"
-                      show(c, key.hashCode(), Cal.icons[e.kind] + " " + e.name, body)
+                      show(c, key.hashCode(), e.icon + " " + e.name, body)
                   }
                   val lunar = Lunar.lists(c)
                   val off = Store.occOff(c)
@@ -711,7 +969,7 @@ jobs:
                       if (o.id in off) continue
                       val next = Occs.next(o, today, lunar) ?: continue
                       val d = Cal.daysUntil(next, today)
-                      if (d != 7 && d != 3 && d != 1 && d != 0) continue
+                      if (d != 30 && d != 7 && d != 3 && d != 1 && d != 0) continue
                       val key = "occ_" + o.id + "_" + next.toString() + "_" + d
                       if (done.getBoolean(key, false)) continue
                       done.edit().putBoolean(key, true).apply()
@@ -741,6 +999,10 @@ jobs:
           class DailyWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
               override fun doWork(): ListenableWorker.Result {
                   Notifier.check(applicationContext)
+                  try {
+                      OccWidget.refresh(applicationContext)
+                  } catch (ex: Exception) {
+                  }
                   return ListenableWorker.Result.success()
               }
           }
@@ -755,6 +1017,12 @@ jobs:
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Matrix
+          import android.graphics.Outline
+          import android.media.ExifInterface
+          import android.view.ViewOutlineProvider
+          import java.io.ByteArrayInputStream
           import android.graphics.Canvas
           import android.graphics.Paint
           import android.graphics.Typeface
@@ -787,15 +1055,60 @@ jobs:
           import java.io.FileOutputStream
           import java.time.LocalDate
 
-          private val ORANGE = 0xFFFF7A1A.toInt()
-          private val ORANGE_DARK = 0xFFE8590C.toInt()
-          private val PEACH = 0xFFFFB38A.toInt()
-          private val PEACH_SOFT = 0xFFFFD9C2.toInt()
-          private val PEACH_LIGHT = 0xFFFFF1E8.toInt()
-          private val INK = 0xFF4A2B1A.toInt()
-          private val MUTED = 0xFF9A7B68.toInt()
+          private var ORANGE = 0xFFFF7A1A.toInt()
+          private var ORANGE_DARK = 0xFFE8590C.toInt()
+          private var PEACH = 0xFFFFB38A.toInt()
+          private var PEACH_SOFT = 0xFFFFD9C2.toInt()
+          private var PEACH_LIGHT = 0xFFFFF1E8.toInt()
+          private var SOFT = 0xFFFFF1E8.toInt()
+          private var CARD = 0xFFFFFFFF.toInt()
+          private var INK = 0xFF4A2B1A.toInt()
+          private var MUTED = 0xFF9A7B68.toInt()
           private val WHITE = 0xFFFFFFFF.toInt()
           private val PINK = 0xFFFF8FA3.toInt()
+
+          private class Theme(
+              val name: String, val p: Int, val pd: Int, val acc: Int,
+              val border: Int, val bg: Int, val ink: Int, val muted: Int
+          )
+
+          private val THEMES = arrayOf(
+              Theme("هلویی", 0xFFFF7A1A.toInt(), 0xFFE8590C.toInt(), 0xFFFFB38A.toInt(), 0xFFFFD9C2.toInt(), 0xFFFFF1E8.toInt(), 0xFF4A2B1A.toInt(), 0xFF9A7B68.toInt()),
+              Theme("آبی", 0xFF2F80ED.toInt(), 0xFF1D5FBF.toInt(), 0xFF8CBBFF.toInt(), 0xFFD3E5FF.toInt(), 0xFFEEF5FF.toInt(), 0xFF1F2D44.toInt(), 0xFF7A8CA8.toInt()),
+              Theme("سبز", 0xFF27AE60.toInt(), 0xFF1E8449.toInt(), 0xFF8FD9AE.toInt(), 0xFFD2F0DF.toInt(), 0xFFEEF9F2.toInt(), 0xFF1F3A2B.toInt(), 0xFF7A9A88.toInt()),
+              Theme("بنفش", 0xFF8E5BD6.toInt(), 0xFF6D3FB3.toInt(), 0xFFC4A6F0.toInt(), 0xFFE6DBF8.toInt(), 0xFFF5F0FD.toInt(), 0xFF34264D.toInt(), 0xFF8E7FA8.toInt()),
+              Theme("صورتی", 0xFFE8467C.toInt(), 0xFFC42E62.toInt(), 0xFFF7A1BD.toInt(), 0xFFFBD5E3.toInt(), 0xFFFFF0F5.toInt(), 0xFF4A2033.toInt(), 0xFFA8788A.toInt())
+          )
+
+          private fun mix(a: Int, b: Int, t: Float): Int {
+              val r = (((a shr 16) and 0xFF) * (1 - t) + ((b shr 16) and 0xFF) * t).toInt()
+              val g = (((a shr 8) and 0xFF) * (1 - t) + ((b shr 8) and 0xFF) * t).toInt()
+              val bl = ((a and 0xFF) * (1 - t) + (b and 0xFF) * t).toInt()
+              return (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+          }
+
+          private fun applyTheme(idx: Int, dark: Boolean) {
+              val t = THEMES[idx.coerceIn(0, THEMES.size - 1)]
+              ORANGE = t.p
+              PEACH = t.acc
+              if (dark) {
+                  ORANGE_DARK = mix(t.p, WHITE, 0.35f)
+                  PEACH_SOFT = 0xFF4A3E37.toInt()
+                  PEACH_LIGHT = 0xFF1C1714.toInt()
+                  SOFT = 0xFF362D28.toInt()
+                  CARD = 0xFF2A2320.toInt()
+                  INK = 0xFFF4EAE2.toInt()
+                  MUTED = 0xFFBCA99B.toInt()
+              } else {
+                  ORANGE_DARK = t.pd
+                  PEACH_SOFT = t.border
+                  PEACH_LIGHT = t.bg
+                  SOFT = t.bg
+                  CARD = WHITE
+                  INK = t.ink
+                  MUTED = t.muted
+              }
+          }
 
           class MainActivity : Activity() {
 
@@ -803,6 +1116,7 @@ jobs:
                   const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
                   const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
                   const val REQ_RESTORE = 77
+                  const val REQ_PHOTO = 78
               }
 
               private lateinit var root: FrameLayout
@@ -812,7 +1126,14 @@ jobs:
               private var back: (() -> Unit)? = null
               private var onOfficial = false
               private val handler = Handler(Looper.getMainLooper())
-              private val kindColors = intArrayOf(ORANGE, PINK, ORANGE_DARK, PEACH)
+              private var photoHandler: ((Uri) -> Unit)? = null
+
+              private fun kindColor(k: Int): Int = when (k) {
+                  0 -> ORANGE
+                  1 -> PINK
+                  2 -> ORANGE_DARK
+                  else -> PEACH
+              }
 
               // ------------------------------------------------------------ lifecycle
 
@@ -823,11 +1144,11 @@ jobs:
                       fontB = Typeface.createFromAsset(assets, "fonts/Vazirmatn-Bold.ttf")
                   } catch (ex: Exception) {
                   }
+                  applyTheme(Store.theme(this), Store.dark(this))
                   root = FrameLayout(this)
                   root.layoutDirection = View.LAYOUT_DIRECTION_RTL
-                  root.setBackgroundColor(PEACH_LIGHT)
                   setContentView(root)
-                  window.statusBarColor = ORANGE
+                  applyWindow()
                   entries = Store.load(this)
                   if (Build.VERSION.SDK_INT >= 33 &&
                       checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -837,6 +1158,14 @@ jobs:
                   Notifier.schedule(this, false)
                   Lunar.refresh(this, false) { _ -> }
                   showSplash()
+              }
+
+              private fun applyWindow() {
+                  root.setBackgroundColor(PEACH_LIGHT)
+                  window.statusBarColor = ORANGE
+                  window.navigationBarColor = PEACH_LIGHT
+                  window.decorView.systemUiVisibility =
+                      if (Store.dark(this)) 0 else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
               }
 
               override fun onResume() {
@@ -856,6 +1185,10 @@ jobs:
                   if (requestCode == REQ_RESTORE && resultCode == RESULT_OK) {
                       val u = data?.data
                       if (u != null) restoreFrom(u)
+                  }
+                  if (requestCode == REQ_PHOTO && resultCode == RESULT_OK) {
+                      val u = data?.data
+                      if (u != null) photoHandler?.invoke(u)
                   }
               }
 
@@ -895,7 +1228,7 @@ jobs:
               private fun button(text: String, filled: Boolean, h: Int = 52, onClick: () -> Unit): TextView {
                   val b = tv(text, 17f, if (filled) WHITE else ORANGE_DARK, true)
                   b.gravity = Gravity.CENTER
-                  b.background = if (filled) shape(ORANGE, 18) else shape(WHITE, 18, PEACH, 2)
+                  b.background = if (filled) shape(ORANGE, 18) else shape(CARD, 18, PEACH, 2)
                   b.minHeight = dp(h)
                   b.setPadding(dp(16), dp(8), dp(16), dp(8))
                   b.setOnClickListener { onClick() }
@@ -961,7 +1294,7 @@ jobs:
                   e.setHintTextColor(0xFFC9B3A4.toInt())
                   val f = fontR
                   if (f != null) e.typeface = f
-                  e.background = shape(WHITE, 14, PEACH, 2)
+                  e.background = shape(CARD, 14, PEACH, 2)
                   e.setPadding(dp(14), dp(12), dp(14), dp(12))
                   e.setSingleLine(true)
                   if (numeric) e.inputType = InputType.TYPE_CLASS_NUMBER
@@ -993,6 +1326,102 @@ jobs:
                           .setPositiveButton(yes) { _, _ -> onYes() }
                           .setNegativeButton("لغو", null)
                   )
+              }
+
+              private fun loadPhoto(name: String): Bitmap? =
+                  try {
+                      BitmapFactory.decodeFile(Store.photoFile(this, name).path)
+                  } catch (ex: Exception) {
+                      null
+                  }
+
+              private fun avatar(e: Entry, textSize: Float): View {
+                  val bmp = if (e.photo.isNotEmpty()) loadPhoto(e.photo) else null
+                  if (bmp != null) {
+                      val iv = ImageView(this)
+                      iv.setImageBitmap(bmp)
+                      iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                      iv.clipToOutline = true
+                      iv.outlineProvider = object : ViewOutlineProvider() {
+                          override fun getOutline(view: View, outline: Outline) {
+                              outline.setOval(0, 0, view.width, view.height)
+                          }
+                      }
+                      return iv
+                  }
+                  val t = tv(e.icon, textSize)
+                  t.gravity = Gravity.CENTER
+                  t.background = oval(kindColor(e.kind))
+                  return t
+              }
+
+              private fun savePhoto(uri: Uri, name: String): String? {
+                  return try {
+                      val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                      val opt = BitmapFactory.Options()
+                      opt.inJustDecodeBounds = true
+                      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opt)
+                      var sample = 1
+                      while (opt.outWidth / sample > 1024 || opt.outHeight / sample > 1024) sample *= 2
+                      val o2 = BitmapFactory.Options()
+                      o2.inSampleSize = sample
+                      var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o2) ?: return null
+                      val orient = ExifInterface(ByteArrayInputStream(bytes))
+                          .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                      val deg = when (orient) {
+                          ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                          ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                          ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                          else -> 0f
+                      }
+                      if (deg != 0f) {
+                          val mx = Matrix()
+                          mx.postRotate(deg)
+                          bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, mx, true)
+                      }
+                      val side = minOf(bmp.width, bmp.height)
+                      val sq = Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
+                      val out = Bitmap.createScaledBitmap(sq, 256, 256, true)
+                      val f = Store.photoFile(this, name)
+                      f.parentFile?.mkdirs()
+                      FileOutputStream(f).use { out.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                      name
+                  } catch (ex: Exception) {
+                      toast("انتخاب عکس انجام نشد")
+                      null
+                  }
+              }
+
+              private val emojiList = listOf(
+                  "🙂", "😀", "😎", "🥳", "😍", "🤩", "😇", "🤗",
+                  "👨", "👩", "👦", "👧", "👴", "👵", "👶", "🧑",
+                  "🐶", "🐱", "🦁", "🐼", "🦊", "🐻", "🐰", "🦄",
+                  "🌹", "🌸", "🌻", "🍀", "⭐", "🔥", "💖", "🎁",
+                  "⚽", "🎮", "🎨", "🎵", "🚗", "🏠", "☕", "🎓"
+              )
+
+              private fun pickEmoji(onPick: (String) -> Unit) {
+                  val box = vbox(12, 12, 12, 12)
+                  val dlg = AlertDialog.Builder(this).setTitle("انتخاب ایموجی").setView(scroll(box)).setNegativeButton("بستن", null).create()
+                  var i = 0
+                  while (i < emojiList.size) {
+                      val row = hbox()
+                      for (k in i until minOf(i + 6, emojiList.size)) {
+                          val em = emojiList[k]
+                          val t = tv(em, 28f)
+                          t.gravity = Gravity.CENTER
+                          t.setPadding(0, dp(8), 0, dp(8))
+                          t.setOnClickListener {
+                              onPick(em)
+                              dlg.dismiss()
+                          }
+                          row.addView(t, lp(0, WRAP, weight = 1f))
+                      }
+                      box.addView(row)
+                      i += 6
+                  }
+                  dlg.show()
+                  dlg.window?.decorView?.layoutDirection = View.LAYOUT_DIRECTION_RTL
               }
 
               private fun sortedByNext(list: List<Entry>, today: LocalDate): List<Entry> =
@@ -1082,13 +1511,13 @@ jobs:
                       if (cur == null || nx.isBefore(cur.second)) up = Pair(e, nx)
                   }
                   val card = vbox(18, 16, 18, 16)
-                  card.background = shape(WHITE, 24, PEACH_SOFT, 1)
+                  card.background = shape(CARD, 24, PEACH_SOFT, 1)
                   card.addView(tv("مناسبت بعدی", 13f, MUTED))
                   val u = up
                   if (u != null) {
                       val e = u.first
                       val d = Cal.daysUntil(u.second, today)
-                      card.addView(tv(Cal.icons[e.kind] + " " + e.name, 20f, INK, true), lp(WRAP, WRAP, top = 4))
+                      card.addView(tv(e.icon + " " + e.name, 20f, INK, true), lp(WRAP, WRAP, top = 4))
                       val line = Cal.whenText(d) + (if (d == 0) " 🎉" else "") + "  •  " +
                           Cal.longDate(u.second, Cal.prim(e) == 1)
                       card.addView(tv(line, 14f, ORANGE_DARK, true), lp(WRAP, WRAP, top = 2))
@@ -1117,6 +1546,10 @@ jobs:
                   row2.addView(button("بازیابی بکاپ", false, 44) { pickBackup() }, lp(0, WRAP, weight = 1f, end = 8))
                   row2.addView(button("تنظیمات اعلان", false, 44) { showSettings() }, lp(0, WRAP, weight = 1f))
                   col.addView(row2, lp(MATCH, WRAP, top = 8, start = 20, end = 20))
+                  val row3 = hbox()
+                  row3.addView(button("ظاهر و رنگ", false, 44) { showThemes() }, lp(0, WRAP, weight = 1f, end = 8))
+                  row3.addView(button("تقویم ماهانه", false, 44) { openCalendar() }, lp(0, WRAP, weight = 1f))
+                  col.addView(row3, lp(MATCH, WRAP, top = 8, start = 20, end = 20))
 
                   setScreen(scroll(col), null)
               }
@@ -1127,11 +1560,8 @@ jobs:
                   val nx = Cal.nextDate(e, today)
                   val row = hbox()
                   row.setPadding(dp(14), dp(12), dp(14), dp(12))
-                  row.background = shape(WHITE, 20, PEACH_SOFT, 1)
-                  val av = tv(Cal.icons[e.kind], 22f)
-                  av.gravity = Gravity.CENTER
-                  av.background = oval(kindColors[e.kind])
-                  row.addView(av, lp(dp(48), dp(48)))
+                  row.background = shape(CARD, 20, PEACH_SOFT, 1)
+                  row.addView(avatar(e, 22f), lp(dp(48), dp(48)))
                   val mid = vbox()
                   mid.addView(tv(e.name, 17f, INK, true))
                   val dt = Cal.mainText(e)
@@ -1142,11 +1572,262 @@ jobs:
                       val soon = d <= 7
                       val badge = tv(Cal.whenText(d), 13f, if (soon) WHITE else ORANGE_DARK, true)
                       badge.setPadding(dp(12), dp(6), dp(12), dp(6))
-                      badge.background = if (soon) shape(ORANGE, 14) else shape(PEACH_LIGHT, 14)
+                      badge.background = if (soon) shape(ORANGE, 14) else shape(SOFT, 14)
                       row.addView(badge)
                   }
                   row.setOnClickListener { onClick() }
                   return row
+              }
+
+              private fun openCalendar() {
+                  val t = LocalDate.now()
+                  val j = Cal.toJalali(t.year, t.monthValue, t.dayOfMonth)
+                  showCalendar(true, j[0], j[1], t)
+              }
+
+              private class CalItem(val icon: String, val title: String, val id: Long?, val date: LocalDate)
+
+              private fun showCalendar(shamsi: Boolean, y: Int, m: Int, sel: LocalDate?) {
+                  val today = LocalDate.now()
+                  val start: LocalDate
+                  val len: Int
+                  if (shamsi) {
+                      val g = Cal.toGregorian(y, m, 1)
+                      start = LocalDate.of(g[0], g[1], g[2])
+                      len = Cal.jLen(y, m)
+                  } else {
+                      start = LocalDate.of(y, m, 1)
+                      len = Cal.gLen(y, m)
+                  }
+                  val end = start.plusDays((len - 1).toLong())
+
+                  val map = HashMap<LocalDate, MutableList<CalItem>>()
+                  for (e in entries) {
+                      for (d in Cal.occurrencesIn(e, start, end)) {
+                          map.getOrPut(d) { mutableListOf() }.add(CalItem(e.icon, e.name, e.id, d))
+                      }
+                  }
+                  val lunar = Lunar.lists(this)
+                  val off = Store.occOff(this)
+                  for (o in Occs.all) {
+                      if (o.id in off) continue
+                      for (d in Occs.occurrencesIn(o, start, end, lunar)) {
+                          map.getOrPut(d) { mutableListOf() }.add(CalItem(o.icon, o.title, null, d))
+                      }
+                  }
+
+                  val col = vbox()
+                  col.addView(topBar("تقویم ماهانه") { showHome() })
+                  val body = vbox(12, 12, 12, 24)
+
+                  val seg = hbox()
+                  seg.addView(button("شمسی", shamsi, 40) {
+                      val j = Cal.toJalali(today.year, today.monthValue, today.dayOfMonth)
+                      showCalendar(true, j[0], j[1], today)
+                  }, lp(0, WRAP, weight = 1f, end = 8))
+                  seg.addView(button("میلادی", !shamsi, 40) {
+                      showCalendar(false, today.year, today.monthValue, today)
+                  }, lp(0, WRAP, weight = 1f))
+                  body.addView(seg, lp(MATCH, WRAP, bottom = 10))
+
+                  val names = if (shamsi) Cal.sMonths else Cal.gMonths
+                  val sub: String
+                  if (shamsi) {
+                      val a = Cal.gMonths[start.monthValue - 1]
+                      val b = Cal.gMonths[end.monthValue - 1]
+                      sub = Cal.fa((if (a == b) a else a + " – " + b) + " " + end.year)
+                  } else {
+                      val js = Cal.toJalali(start.year, start.monthValue, start.dayOfMonth)
+                      val je = Cal.toJalali(end.year, end.monthValue, end.dayOfMonth)
+                      val a = Cal.sMonths[js[1] - 1]
+                      val b = Cal.sMonths[je[1] - 1]
+                      sub = Cal.fa((if (a == b) a else a + " – " + b) + " " + je[0])
+                  }
+                  fun shift(delta: Int) {
+                      var ny = y
+                      var nm = m + delta
+                      if (nm < 1) { nm = 12; ny-- }
+                      if (nm > 12) { nm = 1; ny++ }
+                      showCalendar(shamsi, ny, nm, null)
+                  }
+                  val nav = hbox()
+                  nav.addView(button("→", false, 40) { shift(-1) }, lp(dp(56), WRAP))
+                  val title = vbox()
+                  title.gravity = Gravity.CENTER_HORIZONTAL
+                  title.addView(tv(names[m - 1] + " " + Cal.fa("$y"), 19f, INK, true))
+                  title.addView(tv(sub, 12f, MUTED))
+                  nav.addView(title, lp(0, WRAP, weight = 1f))
+                  nav.addView(button("←", false, 40) { shift(1) }, lp(dp(56), WRAP))
+                  body.addView(nav, lp(MATCH, WRAP, bottom = 10))
+
+                  val grid = vbox()
+                  grid.layoutDirection = if (shamsi) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+                  val dn = if (shamsi) arrayOf("ش", "ی", "د", "س", "چ", "پ", "ج") else arrayOf("ی", "د", "س", "چ", "پ", "ج", "ش")
+                  val hrow = hbox()
+                  for (c in 0 until 7) {
+                      val t = tv(dn[c], 12f, MUTED, true)
+                      t.gravity = Gravity.CENTER
+                      hrow.addView(t, lp(0, WRAP, weight = 1f))
+                  }
+                  grid.addView(hrow, lp(MATCH, WRAP, bottom = 4))
+                  val dow = start.dayOfWeek.value
+                  val offset = if (shamsi) (dow + 1) % 7 else dow % 7
+                  for (r in 0 until 6) {
+                      val row = hbox()
+                      for (c in 0 until 7) {
+                          val day = r * 7 + c - offset + 1
+                          if (day < 1 || day > len) {
+                              row.addView(View(this), lp(0, dp(48), weight = 1f))
+                              continue
+                          }
+                          val date = start.plusDays((day - 1).toLong())
+                          val has = map.containsKey(date)
+                          val isToday = date == today
+                          val cell = vbox()
+                          cell.gravity = Gravity.CENTER
+                          if (isToday) cell.background = shape(ORANGE, 12)
+                          else if (date == sel) cell.background = shape(SOFT, 12, ORANGE, 2)
+                          val dayNum = if (shamsi) day else date.dayOfMonth
+                          cell.addView(tv(Cal.fa("$dayNum"), 15f, if (isToday) WHITE else INK, isToday))
+                          cell.addView(tv(if (has) "●" else " ", 8f, if (isToday) WHITE else ORANGE))
+                          cell.setOnClickListener { showCalendar(shamsi, y, m, date) }
+                          row.addView(cell, lp(0, dp(48), weight = 1f))
+                      }
+                      grid.addView(row)
+                  }
+                  body.addView(grid, lp(MATCH, WRAP, bottom = 12))
+
+                  val items = ArrayList<CalItem>()
+                  if (sel != null) {
+                      items.addAll(map[sel] ?: emptyList())
+                      body.addView(
+                          tv(Cal.longDate(sel, true) + "  |  " + Cal.longDate(sel, false), 13f, MUTED, true),
+                          lp(WRAP, WRAP, bottom = 8)
+                      )
+                      if (items.isEmpty()) body.addView(tv("در این روز مناسبتی نیست.", 14f, MUTED))
+                  } else {
+                      for (list in map.values) items.addAll(list)
+                      items.sortBy { it.date }
+                      body.addView(tv("مناسبت‌های این ماه", 13f, MUTED, true), lp(WRAP, WRAP, bottom = 8))
+                      if (items.isEmpty()) body.addView(tv("در این ماه مناسبتی ثبت نشده.", 14f, MUTED))
+                  }
+                  for (it in items) {
+                      val row = hbox()
+                      row.setPadding(dp(14), dp(10), dp(14), dp(10))
+                      row.background = shape(CARD, 16, PEACH_SOFT, 1)
+                      val ic = tv(it.icon, 20f)
+                      ic.gravity = Gravity.CENTER
+                      row.addView(ic, lp(dp(36), WRAP))
+                      val mid = vbox()
+                      mid.addView(tv(it.title, 15f, INK, true))
+                      mid.addView(tv(Cal.longDate(it.date, shamsi), 12f, MUTED))
+                      row.addView(mid, lp(0, WRAP, start = 8, weight = 1f))
+                      val id = it.id
+                      if (id != null) row.setOnClickListener { showDetail(id) { showCalendar(shamsi, y, m, sel) } }
+                      body.addView(row, lp(MATCH, WRAP, bottom = 8))
+                  }
+                  col.addView(body)
+                  setScreen(scroll(col)) { showHome() }
+              }
+
+              private fun showThemes() {
+                  val col = vbox()
+                  col.addView(topBar("ظاهر و رنگ") { showHome() })
+                  val body = vbox(16, 14, 16, 24)
+                  body.addView(tv("رنگ برنامه", 13f, MUTED), lp(WRAP, WRAP, bottom = 8))
+                  val cur = Store.theme(this)
+                  for (i in THEMES.indices) {
+                      val t = THEMES[i]
+                      val row = hbox()
+                      row.setPadding(dp(14), dp(12), dp(14), dp(12))
+                      row.background = shape(CARD, 18, if (i == cur) ORANGE else PEACH_SOFT, if (i == cur) 2 else 1)
+                      val sw = View(this)
+                      sw.background = oval(t.p)
+                      row.addView(sw, lp(dp(32), dp(32)))
+                      row.addView(tv(t.name, 16f, INK, true), lp(0, WRAP, start = 12, weight = 1f))
+                      if (i == cur) row.addView(tv("✓", 20f, ORANGE, true))
+                      row.setOnClickListener {
+                          Store.setTheme(this, i)
+                          applyTheme(i, Store.dark(this))
+                          applyWindow()
+                          showThemes()
+                      }
+                      body.addView(row, lp(MATCH, WRAP, bottom = 10))
+                  }
+                  val dr = hbox()
+                  dr.setPadding(dp(14), dp(12), dp(14), dp(12))
+                  dr.background = shape(CARD, 18, PEACH_SOFT, 1)
+                  dr.addView(tv("🌙  حالت تاریک", 16f, INK, true), lp(0, WRAP, weight = 1f))
+                  val sw = Switch(this)
+                  sw.isChecked = Store.dark(this)
+                  sw.setOnCheckedChangeListener { _, on ->
+                      Store.setDark(this, on)
+                      applyTheme(Store.theme(this), on)
+                      applyWindow()
+                      showThemes()
+                  }
+                  dr.addView(sw)
+                  body.addView(dr, lp(MATCH, WRAP, top = 6))
+                  col.addView(body)
+                  setScreen(scroll(col)) { showHome() }
+              }
+
+              private fun greeting(e: Entry): String {
+                  val nm = if (e.first.isNotBlank()) e.first.trim() else e.name
+                  return when (e.kind) {
+                      0 -> "سلام " + nm + " جان 🎂\nتولدت مبارک! آرزو می‌کنم سالی پر از شادی، سلامتی و موفقیت داشته باشی. 🎉"
+                      1 -> "سلام " + nm + " عزیز 💍\nسالگردتون مبارک! امیدوارم همیشه در کنار هم شاد و سلامت باشید. 🌹"
+                      2 -> nm + " مبارک! 🎉\nامیدوارم روز خوبی داشته باشی. 🌸"
+                      else -> "سلام " + nm + " جان 🌷\nیادم بود امروز یه روز خاصه؛ دلم خواست بهت یه پیام بدم. 💛"
+                  }
+              }
+
+              private fun sendText(text: String, pkg: String?) {
+                  val i = Intent(Intent.ACTION_SEND)
+                  i.type = "text/plain"
+                  i.putExtra(Intent.EXTRA_TEXT, text)
+                  if (pkg == null) {
+                      startActivity(Intent.createChooser(i, "ارسال تبریک"))
+                      return
+                  }
+                  try {
+                      i.setPackage(pkg)
+                      startActivity(i)
+                  } catch (ex: Exception) {
+                      toast("این برنامه روی گوشی نصب نیست")
+                  }
+              }
+
+              private fun showGreeting(e: Entry) {
+                  val v = vbox(20, 12, 20, 4)
+                  val et = input("پیام")
+                  et.setSingleLine(false)
+                  et.minLines = 5
+                  et.gravity = Gravity.TOP or Gravity.START
+                  et.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                  et.setText(greeting(e))
+                  v.addView(et)
+                  val dlg = AlertDialog.Builder(this)
+                      .setTitle("پیام تبریک")
+                      .setView(v)
+                      .setNegativeButton("بستن", null)
+                      .create()
+                  val row = hbox()
+                  row.addView(button("تلگرام", true, 44) {
+                      sendText(et.text.toString(), "org.telegram.messenger")
+                      dlg.dismiss()
+                  }, lp(0, WRAP, weight = 1f, end = 6))
+                  row.addView(button("واتس‌اپ", true, 44) {
+                      sendText(et.text.toString(), "com.whatsapp")
+                      dlg.dismiss()
+                  }, lp(0, WRAP, weight = 1f, end = 6))
+                  row.addView(button("سایر", false, 44) {
+                      sendText(et.text.toString(), null)
+                      dlg.dismiss()
+                  }, lp(0, WRAP, weight = 1f))
+                  v.addView(row, lp(MATCH, WRAP, top = 12))
+                  dlg.show()
+                  dlg.window?.decorView?.layoutDirection = View.LAYOUT_DIRECTION_RTL
               }
 
               private fun showOccasions() {
@@ -1169,7 +1850,7 @@ jobs:
                   col.addView(topBar("مناسبت‌های رسمی") { showOccasions() })
                   val body = vbox(16, 14, 16, 24)
                   val last = Lunar.lastUpdate(this)
-                  val info = "تاریخ روز پدر، مادر، پسر و دختر (ایران) هر سال از اینترنت به‌روز می‌شود. کلیدها یادآوری ۷، ۳ و ۱ روز قبل را روشن و خاموش می‌کنند." +
+                  val info = "تاریخ روز پدر، مادر، پسر و دختر (ایران) هر سال از اینترنت به‌روز می‌شود. کلیدها یادآوری ۳۰، ۷، ۳ و ۱ روز قبل را روشن و خاموش می‌کنند." +
                       (if (last.isNotEmpty()) "\nآخرین به‌روزرسانی: " + Cal.fa(last) else "")
                   body.addView(tv(info, 12f, MUTED), lp(WRAP, WRAP, bottom = 10))
                   body.addView(button("به‌روزرسانی از اینترنت", false, 44) {
@@ -1193,7 +1874,7 @@ jobs:
                       val nx = p.second
                       val row = hbox()
                       row.setPadding(dp(14), dp(12), dp(14), dp(12))
-                      row.background = shape(WHITE, 20, PEACH_SOFT, 1)
+                      row.background = shape(CARD, 20, PEACH_SOFT, 1)
                       val av = tv(o.icon, 22f)
                       av.gravity = Gravity.CENTER
                       av.background = oval(PEACH_SOFT)
@@ -1267,7 +1948,7 @@ jobs:
                           val cnt = entries.count { Cal.monthOf(it, today, shamsi) == m }
                           val cell = vbox(8, 16, 8, 16)
                           cell.gravity = Gravity.CENTER_HORIZONTAL
-                          cell.background = shape(if (cnt > 0) WHITE else PEACH_LIGHT, 18, PEACH, 2)
+                          cell.background = shape(if (cnt > 0) CARD else SOFT, 18, PEACH, 2)
                           cell.addView(tv(names[m - 1], 16f, INK, true))
                           val sub = if (cnt > 0) Cal.fa("$cnt") + " مناسبت" else "—"
                           cell.addView(tv(sub, 12f, if (cnt > 0) ORANGE_DARK else MUTED), lp(WRAP, WRAP, top = 2))
@@ -1313,20 +1994,17 @@ jobs:
 
                   val card = vbox(20, 22, 20, 18)
                   card.gravity = Gravity.CENTER_HORIZONTAL
-                  card.background = shape(WHITE, 28, PEACH_SOFT, 1)
-                  val av = tv(Cal.icons[e.kind], 34f)
-                  av.gravity = Gravity.CENTER
-                  av.background = oval(kindColors[e.kind])
-                  card.addView(av, lp(dp(84), dp(84)))
+                  card.background = shape(CARD, 28, PEACH_SOFT, 1)
+                  card.addView(avatar(e, 34f), lp(dp(84), dp(84)))
                   card.addView(tv(e.name, 24f, INK, true), lp(WRAP, WRAP, top = 12))
                   val tag = tv(Cal.kinds[e.kind], 13f, ORANGE_DARK, true)
                   tag.setPadding(dp(14), dp(4), dp(14), dp(4))
-                  tag.background = shape(PEACH_LIGHT, 14)
+                  tag.background = shape(SOFT, 14)
                   card.addView(tag, lp(WRAP, WRAP, top = 6, bottom = 10))
 
                   fun field(label: String, value: String) {
                       val fb = vbox(14, 10, 14, 10)
-                      fb.background = shape(PEACH_LIGHT, 16)
+                      fb.background = shape(SOFT, 16)
                       fb.addView(tv(label, 12f, MUTED))
                       fb.addView(tv(value, 16f, INK, true), lp(WRAP, WRAP, top = 2))
                       card.addView(fb, lp(MATCH, WRAP, top = 8))
@@ -1354,8 +2032,8 @@ jobs:
 
                   val rem = hbox()
                   rem.setPadding(dp(16), dp(12), dp(16), dp(12))
-                  rem.background = shape(WHITE, 18, PEACH_SOFT, 1)
-                  rem.addView(tv("یادآوری ۷، ۳ و ۱ روز قبل و خود روز", 14f, INK, true), lp(0, WRAP, weight = 1f))
+                  rem.background = shape(CARD, 18, PEACH_SOFT, 1)
+                  rem.addView(tv("یادآوری ۳۰، ۷، ۳ و ۱ روز قبل و خود روز", 14f, INK, true), lp(0, WRAP, weight = 1f))
                   val sw = Switch(this)
                   sw.isChecked = e.remind
                   sw.setOnCheckedChangeListener { _, on ->
@@ -1368,7 +2046,8 @@ jobs:
                   rem.addView(sw)
                   body.addView(rem, lp(MATCH, WRAP, top = 14))
 
-                  body.addView(button("اشتراک‌گذاری این صفحه", true) { shareCard(card) }, lp(MATCH, WRAP, top = 14))
+                  body.addView(button("ارسال تبریک 🎉", true) { showGreeting(e) }, lp(MATCH, WRAP, top = 14))
+                  body.addView(button("اشتراک‌گذاری این صفحه", false) { shareCard(card) }, lp(MATCH, WRAP, top = 10))
 
                   val row = hbox()
                   row.addView(button("ویرایش", false, 48) {
@@ -1377,6 +2056,7 @@ jobs:
                   }, lp(0, WRAP, weight = 1f, end = 8))
                   row.addView(button("حذف", false, 48) {
                       ask("«" + e.name + "» حذف بشه؟", "حذف") {
+                          if (e.photo.isNotEmpty()) Store.photoFile(this, e.photo).delete()
                           entries.removeAll { it.id == id }
                           Store.save(this, entries)
                           toast("حذف شد")
@@ -1402,11 +2082,15 @@ jobs:
 
                   label("نوع مناسبت")
                   var kind = existing?.kind ?: 0
+                  var emoji = existing?.emoji ?: ""
+                  var photo = existing?.photo ?: ""
+                  val pid = existing?.id ?: System.currentTimeMillis()
+                  var refresh: () -> Unit = {}
                   val chips = ArrayList<TextView>()
                   fun paint() {
                       for (i in chips.indices) {
                           val on = i == kind
-                          chips[i].background = if (on) shape(ORANGE, 18) else shape(WHITE, 18, PEACH, 2)
+                          chips[i].background = if (on) shape(ORANGE, 18) else shape(CARD, 18, PEACH, 2)
                           chips[i].setTextColor(if (on) WHITE else ORANGE_DARK)
                       }
                   }
@@ -1418,12 +2102,55 @@ jobs:
                       c.setOnClickListener {
                           kind = i
                           paint()
+                          refresh()
                       }
                       chips.add(c)
                       chipRow.addView(c, lp(0, WRAP, weight = 1f, end = if (i < 3) 6 else 0))
                   }
                   body.addView(chipRow)
                   paint()
+
+                  label("تصویر (ایموجی یا عکس)")
+                  val prevBox = FrameLayout(this)
+                  val avRow = hbox()
+                  avRow.addView(prevBox, lp(dp(72), dp(72), end = 12))
+                  val avBtns = vbox()
+                  avBtns.addView(button("انتخاب ایموجی", false, 38) {
+                      pickEmoji { em ->
+                          emoji = em
+                          photo = ""
+                          refresh()
+                      }
+                  }, lp(MATCH, WRAP, bottom = 6))
+                  val avRow2 = hbox()
+                  avRow2.addView(button("انتخاب عکس", false, 38) {
+                      photoHandler = { uri ->
+                          val r = savePhoto(uri, "p" + pid + ".jpg")
+                          if (r != null) {
+                              photo = r
+                              emoji = ""
+                              refresh()
+                          }
+                      }
+                      val pi = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                      pi.addCategory(Intent.CATEGORY_OPENABLE)
+                      pi.type = "image/*"
+                      startActivityForResult(pi, REQ_PHOTO)
+                  }, lp(0, WRAP, weight = 1f, end = 6))
+                  avRow2.addView(button("حذف", false, 38) {
+                      emoji = ""
+                      photo = ""
+                      refresh()
+                  }, lp(0, WRAP, weight = 1f))
+                  avBtns.addView(avRow2)
+                  avRow.addView(avBtns, lp(0, WRAP, weight = 1f))
+                  body.addView(avRow)
+                  refresh = {
+                      prevBox.removeAllViews()
+                      val tmp = Entry(0, kind, "", "", 0, 0, 0, 0, 0, 0, 1, "", true, emoji, photo)
+                      prevBox.addView(avatar(tmp, 30f), FrameLayout.LayoutParams(dp(72), dp(72)))
+                  }
+                  refresh()
 
                   label("نام (یا عنوان مناسبت، مثلاً روز پدر)")
                   val fFirst = input("نام")
@@ -1461,7 +2188,7 @@ jobs:
 
                   val remRow = hbox()
                   remRow.setPadding(dp(16), dp(12), dp(16), dp(12))
-                  remRow.background = shape(WHITE, 18, PEACH_SOFT, 1)
+                  remRow.background = shape(CARD, 18, PEACH_SOFT, 1)
                   remRow.addView(tv("یادآوری فعال باشد", 15f, INK, true), lp(0, WRAP, weight = 1f))
                   val sw = Switch(this)
                   sw.isChecked = existing?.remind ?: true
@@ -1559,7 +2286,7 @@ jobs:
                       }
                       val primary = if (lastEdited == 1 && okS) 1 else if (lastEdited == 2 && okG) 2 else if (okS) 1 else 2
                       val entry = Entry(
-                          existing?.id ?: System.currentTimeMillis(),
+                          pid,
                           kind,
                           fFirst.text.toString().trim(),
                           fLast.text.toString().trim(),
@@ -1567,7 +2294,9 @@ jobs:
                           if (okG) gd else 0, if (okG) gm else 0, if (okG) gy else 0,
                           primary,
                           notes.text.toString().trim(),
-                          sw.isChecked
+                          sw.isChecked,
+                          emoji,
+                          photo
                       )
                       val i = entries.indexOfFirst { it.id == entry.id }
                       if (i >= 0) entries[i] = entry else entries.add(entry)
@@ -1667,11 +2396,11 @@ jobs:
                           p.textAlign = Paint.Align.RIGHT
                           p.typeface = fontB
                           p.textSize = 18f
-                          p.color = ORANGE_DARK
+                          p.color = 0xFFE8590C.toInt()
                           cv.drawText("یادآور — فهرست مناسبت‌ها", pw - margin, margin + 20f, p)
                           p.typeface = fontR
                           p.textSize = 10f
-                          p.color = MUTED
+                          p.color = 0xFF9A7B68.toInt()
                           cv.drawText(Cal.longDate(today, true) + "  |  " + Cal.longDate(today, false), pw - margin, margin + 38f, p)
 
                           var y = margin + 52f
@@ -1690,11 +2419,11 @@ jobs:
                           var r = 0
                           while (r < perPage && i < list.size) {
                               val e = list[i]
-                              bgp.color = if (r % 2 == 0) PEACH_LIGHT else WHITE
+                              bgp.color = if (r % 2 == 0) 0xFFFFF1E8.toInt() else WHITE
                               cv.drawRect(margin, y, pw - margin, y + rowH, bgp)
                               p.typeface = fontR
                               p.textSize = 11f
-                              p.color = INK
+                              p.color = 0xFF4A2B1A.toInt()
                               val cells = arrayOf(
                                   Cal.fa("${i + 1}"), e.name, Cal.kinds[e.kind],
                                   Cal.sText(e) ?: "—", Cal.gText(e) ?: "—"
@@ -1712,7 +2441,7 @@ jobs:
 
                           p.textAlign = Paint.Align.CENTER
                           p.textSize = 9f
-                          p.color = MUTED
+                          p.color = 0xFF9A7B68.toInt()
                           cv.drawText(Cal.fa("صفحه $page"), pw / 2f, ph - 16f, p)
                           doc.finishPage(pg)
                       }
@@ -1732,7 +2461,7 @@ jobs:
                   }
                   try {
                       val f = File(shareDir(), "yadavar-backup-" + LocalDate.now() + ".json")
-                      f.writeText(Store.backupText(entries))
+                      f.writeText(Store.backupText(this, entries))
                       shareFile(f, "application/json", "پشتیبان‌گیری")
                   } catch (ex: Exception) {
                       toast("پشتیبان‌گیری انجام نشد")
@@ -1750,7 +2479,7 @@ jobs:
                   try {
                       val stream = contentResolver.openInputStream(uri)
                       val text = stream!!.bufferedReader().use { it.readText() }
-                      val list = Store.parseBackup(text)
+                      val list = Store.parseBackup(this, text)
                       val map = LinkedHashMap<Long, Entry>()
                       for (e in entries) map[e.id] = e
                       for (e in list) map[e.id] = e
