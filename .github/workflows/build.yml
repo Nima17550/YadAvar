@@ -103,6 +103,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.INTERNET" />
 
               <application
                   android:allowBackup="true"
@@ -389,6 +390,95 @@ jobs:
                   else -> fa("$days") + " روز دیگر"
               }
           }
+
+          // ---------- Official occasions (Nowruz, Yalda, Christmas, Father's Day, ...) ----------
+          // type 1 = fixed Shamsi date (a = day, b = month)
+          // type 2 = fixed Gregorian date (a = day, b = month)
+          // type 3 = n-th weekday of a month (a = month, b = weekday 1=Mon..7=Sun, c = n)
+          // type 4 = Iranian lunar-calendar occasion, date comes from the online calendar data
+          class Occ(
+              val id: String, val title: String, val icon: String, val type: Int,
+              val a: Int = 0, val b: Int = 0, val c: Int = 0
+          )
+
+          object Occs {
+              val all = listOf(
+                  Occ("nowruz", "عید نوروز", "🌱", 1, 1, 1),
+                  Occ("yalda", "شب یلدا", "🍉", 1, 30, 9),
+                  Occ("xmas", "کریسمس", "🎄", 2, 25, 12),
+                  Occ("newyear", "سال نو میلادی", "🎆", 2, 1, 1),
+                  Occ("ir_father", "روز پدر (ایران)", "👨", 4),
+                  Occ("ir_mother", "روز مادر (ایران)", "👩", 4),
+                  Occ("ir_son", "روز پسر (ایران)", "👦", 4),
+                  Occ("ir_daughter", "روز دختر (ایران)", "👧", 4),
+                  Occ("ca_mother", "روز مادر (کانادا و آمریکا)", "💐", 3, 5, 7, 2),
+                  Occ("ca_father", "روز پدر (کانادا و آمریکا)", "👔", 3, 6, 7, 3)
+              )
+
+              fun norm(s: String): String = s.replace('ي', 'ی').replace('ك', 'ک')
+
+              fun matchKey(raw: String): String? {
+                  val d = norm(raw)
+                  return when {
+                      d.contains("روز پدر") && d.contains("امام علی") -> "ir_father"
+                      d.contains("روز مادر") && d.contains("فاطمه") -> "ir_mother"
+                      d.contains("روز دختران") -> "ir_daughter"
+                      d.contains("روز پسر") && !d.contains("جهانی") -> "ir_son"
+                      else -> null
+                  }
+              }
+
+              // Built-in dates (official Iranian calendar) used until newer data is downloaded.
+              val seeds: Map<Int, Map<String, LocalDate>> = mapOf(
+                  1405 to mapOf(
+                      "ir_daughter" to LocalDate.of(2026, 4, 19),
+                      "ir_mother" to LocalDate.of(2026, 12, 1),
+                      "ir_father" to LocalDate.of(2026, 12, 23)
+                  ),
+                  1406 to mapOf(
+                      "ir_daughter" to LocalDate.of(2027, 4, 9),
+                      "ir_mother" to LocalDate.of(2027, 11, 20),
+                      "ir_father" to LocalDate.of(2027, 12, 12),
+                      "ir_son" to LocalDate.of(2027, 12, 9)
+                  )
+              )
+
+              fun lunarLists(cache: Map<Int, Map<String, LocalDate>>): Map<String, List<LocalDate>> {
+                  val years = HashSet<Int>()
+                  years.addAll(seeds.keys)
+                  years.addAll(cache.keys)
+                  val out = HashMap<String, MutableList<LocalDate>>()
+                  for (y in years) {
+                      val m = HashMap<String, LocalDate>()
+                      m.putAll(seeds[y] ?: emptyMap())
+                      m.putAll(cache[y] ?: emptyMap())
+                      for ((k, d) in m) out.getOrPut(k) { mutableListOf() }.add(d)
+                  }
+                  return out
+              }
+
+              private fun nth(year: Int, month: Int, dow: Int, n: Int): LocalDate {
+                  val first = LocalDate.of(year, month, 1)
+                  val shift = (dow - first.dayOfWeek.value + 7) % 7
+                  return first.plusDays((shift + 7 * (n - 1)).toLong())
+              }
+
+              fun next(o: Occ, today: LocalDate, lunar: Map<String, List<LocalDate>>): LocalDate? {
+                  return when (o.type) {
+                      1 -> Cal.nextDate(Entry(0, 3, "", "", o.a, o.b, 0, 0, 0, 0, 1, "", true), today)
+                      2 -> Cal.nextDate(Entry(0, 3, "", "", 0, 0, 0, o.a, o.b, 0, 2, "", true), today)
+                      3 -> {
+                          var r: LocalDate? = null
+                          for (y in today.year..today.year + 1) {
+                              val d = nth(y, o.a, o.b, o.c)
+                              if (!d.isBefore(today)) { r = d; break }
+                          }
+                          r
+                      }
+                      else -> lunar[o.id]?.filter { !it.isBefore(today) }?.minOrNull()
+                  }
+              }
+          }
           EOF
           cat > 'app/src/main/java/com/nima/yadavar/Data.kt' <<'EOF'
           package com.nima.yadavar
@@ -407,7 +497,10 @@ jobs:
           import androidx.work.WorkerParameters
           import org.json.JSONArray
           import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
           import java.time.Duration
+          import java.time.LocalDate
           import java.time.LocalDateTime
           import java.util.concurrent.TimeUnit
 
@@ -472,10 +565,99 @@ jobs:
                   else parseArray(JSONObject(t).getJSONArray("entries"))
               }
 
+              fun occOff(c: Context): Set<String> {
+                  val t = sp(c).getString("occ_off", "") ?: ""
+                  return if (t.isEmpty()) emptySet() else t.split(",").toSet()
+              }
+
+              fun setOccOn(c: Context, id: String, on: Boolean) {
+                  val cur = occOff(c).toMutableSet()
+                  if (on) cur.remove(id) else cur.add(id)
+                  sp(c).edit().putString("occ_off", cur.joinToString(",")).apply()
+              }
+
               fun hour(c: Context): Int = sp(c).getInt("hour", 9)
               fun minute(c: Context): Int = sp(c).getInt("minute", 0)
               fun setTime(c: Context, h: Int, m: Int) {
                   sp(c).edit().putInt("hour", h).putInt("minute", m).apply()
+              }
+          }
+
+          object Lunar {
+              private const val BASE = "https://raw.githubusercontent.com/hasan-ahani/shamsi-holidays/main/holidays/"
+
+              private fun sp(c: Context) = c.getSharedPreferences("lunar", Context.MODE_PRIVATE)
+
+              fun cache(c: Context): Map<Int, Map<String, LocalDate>> {
+                  val out = HashMap<Int, Map<String, LocalDate>>()
+                  try {
+                      val o = JSONObject(sp(c).getString("years", "{}") ?: "{}")
+                      val years = o.keys()
+                      while (years.hasNext()) {
+                          val y = years.next()
+                          val m = o.getJSONObject(y)
+                          val inner = HashMap<String, LocalDate>()
+                          val ks = m.keys()
+                          while (ks.hasNext()) {
+                              val k = ks.next()
+                              inner[k] = LocalDate.parse(m.getString(k))
+                          }
+                          out[y.toInt()] = inner
+                      }
+                  } catch (ex: Exception) {
+                  }
+                  return out
+              }
+
+              fun lists(c: Context): Map<String, List<LocalDate>> = Occs.lunarLists(cache(c))
+
+              fun lastUpdate(c: Context): String = sp(c).getString("last", "") ?: ""
+
+              private fun fetch(url: String): String? {
+                  return try {
+                      val con = URL(url).openConnection() as HttpURLConnection
+                      con.connectTimeout = 8000
+                      con.readTimeout = 8000
+                      if (con.responseCode != 200) null else con.inputStream.bufferedReader().use { it.readText() }
+                  } catch (ex: Exception) {
+                      null
+                  }
+              }
+
+              fun refresh(c: Context, force: Boolean, done: (Boolean) -> Unit) {
+                  val today = LocalDate.now()
+                  if (!force && lastUpdate(c) == today.toString()) return
+                  Thread {
+                      var ok = false
+                      try {
+                          val j = Cal.toJalali(today.year, today.monthValue, today.dayOfMonth)[0]
+                          val all = JSONObject(sp(c).getString("years", "{}") ?: "{}")
+                          for (jy in j..j + 1) {
+                              val txt = fetch(BASE + jy + ".json") ?: continue
+                              val arr = JSONArray(txt)
+                              val found = JSONObject()
+                              for (i in 0 until arr.length()) {
+                                  val item = arr.getJSONObject(i)
+                                  val ds = item.getString("date").split("-")
+                                  val g = Cal.toGregorian(ds[0].toInt(), ds[1].toInt(), ds[2].toInt())
+                                  val evs = item.getJSONArray("events")
+                                  for (k in 0 until evs.length()) {
+                                      val key = Occs.matchKey(evs.getJSONObject(k).getString("description"))
+                                      if (key != null && !found.has(key)) {
+                                          found.put(key, LocalDate.of(g[0], g[1], g[2]).toString())
+                                      }
+                                  }
+                              }
+                              if (found.length() > 0) {
+                                  all.put(jy.toString(), found)
+                                  ok = true
+                              }
+                          }
+                          if (ok) sp(c).edit().putString("years", all.toString()).putString("last", today.toString()).apply()
+                      } catch (ex: Exception) {
+                      }
+                      done(ok)
+                  }.start()
               }
           }
 
@@ -522,6 +704,21 @@ jobs:
                       val body = if (d == 0) "$kind امروز است 🎉 ($date)"
                       else kind + " " + Cal.whenText(d) + " است (" + date + ")"
                       show(c, key.hashCode(), Cal.icons[e.kind] + " " + e.name, body)
+                  }
+                  val lunar = Lunar.lists(c)
+                  val off = Store.occOff(c)
+                  for (o in Occs.all) {
+                      if (o.id in off) continue
+                      val next = Occs.next(o, today, lunar) ?: continue
+                      val d = Cal.daysUntil(next, today)
+                      if (d != 7 && d != 3 && d != 1 && d != 0) continue
+                      val key = "occ_" + o.id + "_" + next.toString() + "_" + d
+                      if (done.getBoolean(key, false)) continue
+                      done.edit().putBoolean(key, true).apply()
+                      val date = Cal.longDate(next, o.type == 1 || o.type == 4)
+                      val body = if (d == 0) o.title + " امروز است 🎉"
+                      else o.title + " " + Cal.whenText(d) + " است (" + date + ")"
+                      show(c, key.hashCode(), o.icon + " " + o.title, body)
                   }
               }
 
@@ -613,6 +810,7 @@ jobs:
               private var fontB: Typeface? = null
               private var entries: MutableList<Entry> = mutableListOf()
               private var back: (() -> Unit)? = null
+              private var onOfficial = false
               private val handler = Handler(Looper.getMainLooper())
               private val kindColors = intArrayOf(ORANGE, PINK, ORANGE_DARK, PEACH)
 
@@ -637,6 +835,7 @@ jobs:
                       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
                   }
                   Notifier.schedule(this, false)
+                  Lunar.refresh(this, false) { _ -> }
                   showSplash()
               }
 
@@ -736,6 +935,7 @@ jobs:
               }
 
               private fun setScreen(v: View, onBack: (() -> Unit)?) {
+                  onOfficial = false
                   root.removeAllViews()
                   root.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
                   back = onBack
@@ -956,8 +1156,67 @@ jobs:
                   body.addView(tv("مناسبت‌ها رو چطور ببینیم؟", 16f, MUTED))
                   body.addView(button("تمام مناسبت‌ها", true, 64) { showAll() }, lp(MATCH, WRAP, top = 14))
                   body.addView(button("بر اساس ماه", false, 64) { showMonths(true) }, lp(MATCH, WRAP, top = 12))
+                  body.addView(button("مناسبت‌های رسمی", false, 64) { showOfficial() }, lp(MATCH, WRAP, top = 12))
                   col.addView(body)
                   setScreen(scroll(col)) { showHome() }
+              }
+
+              private fun showOfficial() {
+                  val today = LocalDate.now()
+                  val lunar = Lunar.lists(this)
+                  val off = Store.occOff(this)
+                  val col = vbox()
+                  col.addView(topBar("مناسبت‌های رسمی") { showOccasions() })
+                  val body = vbox(16, 14, 16, 24)
+                  val last = Lunar.lastUpdate(this)
+                  val info = "تاریخ روز پدر، مادر، پسر و دختر (ایران) هر سال از اینترنت به‌روز می‌شود. کلیدها یادآوری ۷، ۳ و ۱ روز قبل را روشن و خاموش می‌کنند." +
+                      (if (last.isNotEmpty()) "\nآخرین به‌روزرسانی: " + Cal.fa(last) else "")
+                  body.addView(tv(info, 12f, MUTED), lp(WRAP, WRAP, bottom = 10))
+                  body.addView(button("به‌روزرسانی از اینترنت", false, 44) {
+                      toast("در حال به‌روزرسانی…")
+                      Lunar.refresh(this, true) { ok ->
+                          runOnUiThread {
+                              toast(if (ok) "به‌روز شد ✅" else "اتصال به اینترنت برقرار نشد")
+                              if (onOfficial) showOfficial()
+                          }
+                      }
+                  }, lp(MATCH, WRAP, bottom = 12))
+
+                  val withDate = ArrayList<Pair<Occ, LocalDate?>>()
+                  for (o in Occs.all) withDate.add(Pair(o, Occs.next(o, today, lunar)))
+                  withDate.sortBy { p ->
+                      val n = p.second
+                      if (n == null) Int.MAX_VALUE else Cal.daysUntil(n, today)
+                  }
+                  for (p in withDate) {
+                      val o = p.first
+                      val nx = p.second
+                      val row = hbox()
+                      row.setPadding(dp(14), dp(12), dp(14), dp(12))
+                      row.background = shape(WHITE, 20, PEACH_SOFT, 1)
+                      val av = tv(o.icon, 22f)
+                      av.gravity = Gravity.CENTER
+                      av.background = oval(PEACH_SOFT)
+                      row.addView(av, lp(dp(48), dp(48)))
+                      val mid = vbox()
+                      mid.addView(tv(o.title, 16f, INK, true))
+                      if (nx != null) {
+                          val d = Cal.daysUntil(nx, today)
+                          mid.addView(tv(Cal.longDate(nx, true) + "  |  " + Cal.longDate(nx, false), 12f, MUTED), lp(WRAP, WRAP, top = 2))
+                          mid.addView(tv(Cal.whenText(d) + (if (d == 0) " 🎉" else ""), 13f, if (d <= 7) ORANGE_DARK else MUTED, true), lp(WRAP, WRAP, top = 2))
+                      } else {
+                          mid.addView(tv("تاریخ سال بعد هنوز اعلام نشده", 12f, MUTED), lp(WRAP, WRAP, top = 2))
+                      }
+                      row.addView(mid, lp(0, WRAP, start = 12, weight = 1f))
+                      val sw = Switch(this)
+                      sw.isChecked = o.id !in off
+                      sw.setOnCheckedChangeListener { _, on -> Store.setOccOn(this, o.id, on) }
+                      row.addView(sw)
+                      body.addView(row, lp(MATCH, WRAP, bottom = 10))
+                  }
+                  col.addView(body)
+                  setScreen(scroll(col)) { showOccasions() }
+                  onOfficial = true
               }
 
               private fun showAll() {
